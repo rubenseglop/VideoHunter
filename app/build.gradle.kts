@@ -36,7 +36,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("shared")
+            if (hasSharedSigning) signingConfig = signingConfigs.getByName("shared")
         }
     }
     compileOptions {
