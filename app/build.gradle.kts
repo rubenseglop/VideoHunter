@@ -10,12 +10,27 @@ android {
         applicationId = "es.rubenseglop.videohunter"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
+    }
+    signingConfigs {
+        create("shared") {
+            storeFile = file("signing.keystore")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
+        }
     }
     buildTypes {
-        debug { applicationIdSuffix = ".beta"; versionNameSuffix = "-beta" }
-        release { isMinifyEnabled = false }
+        debug {
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+            signingConfig = signingConfigs.getByName("shared")
+        }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("shared")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
