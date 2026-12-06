@@ -3,6 +3,7 @@ package es.rubenseglop.videohunter
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.webkit.*
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -67,7 +68,8 @@ private fun VideoHunterApp() {
                         label = { Text("Dirección web") }
                     )
                     IconButton(onClick = {
-                        val target = if (address.startsWith("http")) address else "https://$address"
+                        val target = normalizeWebAddress(address)
+                        address = target
                         page = target
                     }) { Icon(Icons.Default.Search, "Ir") }
                 }
@@ -111,22 +113,77 @@ private fun TopAppBarVH(title: String, onBack: () -> Unit) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun Browser(url: String, onUrl: (String) -> Unit, modifier: Modifier = Modifier) {
-    AndroidView(modifier = modifier, factory = { context ->
-        WebView(context).apply {
+    val context = LocalContext.current
+    AndroidView(modifier = modifier, factory = { ctx ->
+        WebView(ctx).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(false)
             webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    return handleNavigation(view, request.url.toString(), url, context)
+                }
+
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: WebView, targetUrl: String): Boolean {
+                    return handleNavigation(view, targetUrl, url, context)
+                }
+
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     request?.url?.toString()?.let(onUrl)
                     return super.shouldInterceptRequest(view, request)
                 }
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    url?.let { onUrl(it) }
+
+                override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                    finishedUrl?.let(onUrl)
                 }
             }
+            loadUrl(url)
         }
-    }, update = { it.loadUrl(url) })
+    }, update = { webView ->
+        // Avoid reloading the page on every Compose recomposition (e.g. when a media URL is detected).
+        if (webView.url != url) webView.loadUrl(url)
+    })
+}
+
+private fun handleNavigation(
+    view: WebView,
+    target: String,
+    originalPage: String,
+    context: android.content.Context
+): Boolean {
+    val scheme = runCatching { android.net.Uri.parse(target).scheme?.lowercase(Locale.ROOT) }.getOrNull()
+    if (scheme == "http" || scheme == "https") return false
+
+    if (scheme == "fb") {
+        // Facebook often redirects a Reel to fb://fullscreen_video/<id>.
+        // This is an app-only deep link, not a web address. Cancel that navigation
+        // so WebView stays on the HTTPS Reel instead of showing ERR_UNKNOWN_URL_SCHEME.
+        val requestedId = runCatching {
+            android.net.Uri.parse(originalPage).pathSegments.lastOrNull()
+        }.getOrNull()
+        val redirectId = runCatching {
+            android.net.Uri.parse(target).pathSegments.lastOrNull()
+        }.getOrNull()
+        if (!requestedId.isNullOrBlank() && requestedId == redirectId) {
+            Toast.makeText(context, "Manteniendo el vídeo en Facebook web", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Enlace interno de Facebook bloqueado; seguimos en el navegador", Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
+    // Never pass unsupported schemes to WebView: they cause ERR_UNKNOWN_URL_SCHEME.
+    Toast.makeText(context, "Este tipo de enlace no se puede abrir dentro del navegador", Toast.LENGTH_SHORT).show()
+    return true
+}
+
+private fun normalizeWebAddress(input: String): String {
+    val value = input.trim()
+    if (value.startsWith("http://", true) || value.startsWith("https://", true)) return value
+    return "https://$value"
 }
 
 @Composable
