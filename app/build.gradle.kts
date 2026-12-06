@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val hasSharedSigning = file("signing.keystore").exists() &&
+    !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
+    !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+    !System.getenv("KEY_PASSWORD").isNullOrBlank()
+
 android {
     namespace = "es.rubenseglop.videohunter"
     compileSdk = 35
@@ -13,19 +18,21 @@ android {
         versionCode = 3
         versionName = "0.2.0"
     }
-    signingConfigs {
-        create("shared") {
-            storeFile = file("signing.keystore")
-            storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS")
-            keyPassword = System.getenv("KEY_PASSWORD")
+    if (hasSharedSigning) {
+        signingConfigs {
+            create("shared") {
+                storeFile = file("signing.keystore")
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
         }
     }
     buildTypes {
         debug {
             applicationIdSuffix = ".beta"
             versionNameSuffix = "-beta"
-            signingConfig = signingConfigs.getByName("shared")
+            if (hasSharedSigning) signingConfig = signingConfigs.getByName("shared")
         }
         release {
             isMinifyEnabled = false
