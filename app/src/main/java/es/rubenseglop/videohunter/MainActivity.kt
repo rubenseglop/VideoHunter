@@ -30,6 +30,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.net.URLDecoder
 import java.util.Locale
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -130,6 +133,12 @@ private fun Browser(url: String, onUrl: (String) -> Unit, modifier: Modifier = M
     val context = LocalContext.current
     AndroidView(modifier = modifier, factory = { ctx ->
         WebView(ctx).apply {
+            addJavascriptInterface(object {
+                @JavascriptInterface
+                fun reportMedia(candidate: String) {
+                    Handler(Looper.getMainLooper()).post { onUrl(candidate) }
+                }
+            }, "VideoHunterBridge")
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
@@ -152,6 +161,34 @@ private fun Browser(url: String, onUrl: (String) -> Unit, modifier: Modifier = M
 
                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                     finishedUrl?.let(onUrl)
+                    // Also inspect HTML5 video/source elements and resource URLs.
+                    // Many sites (including social platforms) use opaque URLs without file extensions.
+                    view?.evaluateJavascript("""
+                        (function() {
+                          const send = u => {
+                            if (u && /^https?:/i.test(u)) {
+                              try { VideoHunterBridge.reportMedia(u); } catch(e) {}
+                            }
+                          };
+                          const scan = () => {
+                            document.querySelectorAll('video, video source, source').forEach(e => {
+                              send(e.currentSrc || e.src || e.getAttribute('src'));
+                            });
+                            try {
+                              performance.getEntriesByType('resource').forEach(e => {
+                                const u = e.name || '';
+                                if (/\\.(mp4|m4v|mov|webm|m3u8|mpd)(?:[?#]|$)|videoplayback|\\/(?:video|manifest|playlist)(?:[/?._-]|$)/i.test(u)) send(u);
+                              });
+                            } catch(e) {}
+                          };
+                          scan();
+                          if (!window.__videoHunterObserver) {
+                            window.__videoHunterObserver = new MutationObserver(scan);
+                            window.__videoHunterObserver.observe(document.documentElement, {childList:true,subtree:true,attributes:true});
+                            setInterval(scan, 2500);
+                          }
+                        })();
+                    """.trimIndent(), null)
                 }
             }
             loadUrl(url)
@@ -254,9 +291,27 @@ private fun enqueueMediaDownload(
 }
 
 private fun isMedia(raw: String): Boolean {
-    val path = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw).lowercase(Locale.ROOT)
-    return listOf(".mp4", ".m3u8", ".mpd", ".webm", ".m4v", ".mov", ".mp3", ".m4a")
-        .any { path.contains(it) } && (path.startsWith("http://") || path.startsWith("https://"))
+    val decoded = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+    val uri = runCatching { Uri.parse(decoded) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase(Locale.ROOT)
+    if (scheme != "http" && scheme != "https") return false
+
+    val pathAndQuery = (uri.encodedPath.orEmpty() + "?" + uri.encodedQuery.orEmpty())
+        .lowercase(Locale.ROOT)
+    val host = uri.host.orEmpty().lowercase(Locale.ROOT)
+
+    // Direct files and adaptive-stream manifests.
+    val extensions = listOf(".mp4", ".m3u8", ".mpd", ".webm", ".m4v", ".mov", ".mp3", ".m4a")
+    if (extensions.any { pathAndQuery.contains(it) }) return true
+
+    // Common media endpoints whose URLs deliberately have no file extension.
+    return (host.endsWith("googlevideo.com") && pathAndQuery.contains("videoplayback")) ||
+        pathAndQuery.contains("/videoplayback") ||
+        pathAndQuery.contains("/video/") ||
+        pathAndQuery.contains("mime=video") ||
+        pathAndQuery.contains("content_type=video") ||
+        pathAndQuery.contains("manifest") ||
+        pathAndQuery.contains("playlist")
 }
 
 private fun mediaName(url: String): String =
