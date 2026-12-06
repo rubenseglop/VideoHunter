@@ -16,17 +16,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Prepare shared signing key
+      - name: Prepare shared signing key (optional)
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         run: |
-          test -n "$SIGNING_KEYSTORE_BASE64" || (echo "Falta el secreto SIGNING_KEYSTORE_BASE64" && exit 1)
-          echo "$SIGNING_KEYSTORE_BASE64" | base64 --decode > app/signing.keystore
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 --decode > app/signing.keystore
+            echo "Firma compartida disponible."
+          else
+            echo "::warning::No hay secretos de firma; se usará la firma debug temporal de Android para pruebas."
+          fi
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build signed beta APK
+      - name: Build beta APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -35,7 +39,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VideoHunter-beta-0.1.1
+          name: VideoHunter-beta-0.2.0
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
