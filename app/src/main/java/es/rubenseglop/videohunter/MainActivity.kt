@@ -2,6 +2,10 @@ package es.rubenseglop.videohunter
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
 import android.webkit.*
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -13,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -89,8 +94,16 @@ private fun VideoHunterApp() {
                             headlineContent = { Text(mediaName(url), maxLines = 2) },
                             supportingContent = { Text(url, maxLines = 2) },
                             trailingContent = {
-                                IconButton(onClick = { playing = url }) {
-                                    Icon(Icons.Default.PlayArrow, "Reproducir")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { playing = url }) {
+                                        Icon(Icons.Default.PlayArrow, "Reproducir")
+                                    }
+                                    IconButton(onClick = {
+                                        val result = enqueueMediaDownload(context, url, page)
+                                        Toast.makeText(context, result, Toast.LENGTH_LONG).show()
+                                    }) {
+                                        Icon(Icons.Default.Download, "Descargar")
+                                    }
                                 }
                             }
                         )
@@ -200,6 +213,43 @@ private fun VideoPlayer(url: String, modifier: Modifier = Modifier) {
     AndroidView(modifier = modifier, factory = { ctx ->
         PlayerView(ctx).apply { this.player = player }
     }, update = { it.player = player })
+}
+
+private fun enqueueMediaDownload(
+    context: android.content.Context,
+    rawUrl: String,
+    referer: String
+): String {
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+        ?: return "Dirección de vídeo no válida"
+    val scheme = uri.scheme?.lowercase(Locale.ROOT)
+    if (scheme != "http" && scheme != "https") return "Solo se pueden descargar direcciones HTTP/HTTPS"
+    val path = uri.lastPathSegment?.substringBefore('?').orEmpty()
+    val extension = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    if (extension !in setOf("mp4", "webm", "m4v", "mov", "mp3", "m4a")) {
+        return "Este enlace no es un archivo directo compatible. HLS/DASH y vídeos protegidos necesitan otro sistema."
+    }
+
+    return runCatching {
+        val request = DownloadManager.Request(uri)
+            .setTitle(path.ifBlank { "VideoHunter" })
+            .setDescription("Descargando con VideoHunter")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+            .setDestinationInExternalPublicDir(
+                Environment.DIRECTORY_DOWNLOADS,
+                "VideoHunter_" + System.currentTimeMillis() + "_" + path.substringAfterLast('/')
+            )
+        CookieManager.getInstance().getCookie(rawUrl)?.takeIf { it.isNotBlank() }?.let {
+            request.addRequestHeader("Cookie", it)
+        }
+        request.addRequestHeader("Referer", referer)
+        request.addRequestHeader("User-Agent", WebView(context).settings.userAgentString)
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        manager.enqueue(request)
+        "Descarga iniciada. Puedes seguir el progreso en las notificaciones."
+    }.getOrElse { "No se pudo iniciar la descarga: " + (it.message ?: "error desconocido") }
 }
 
 private fun isMedia(raw: String): Boolean {
