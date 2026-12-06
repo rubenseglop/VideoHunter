@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun VideoHunterApp() {
+    val context = LocalContext.current
     var address by remember { mutableStateOf("https://www.google.com") }
     var page by remember { mutableStateOf("https://www.google.com") }
     var playing by remember { mutableStateOf<String?>(null) }
@@ -245,7 +246,7 @@ private fun enqueueMediaDownload(
             request.addRequestHeader("Cookie", it)
         }
         request.addRequestHeader("Referer", referer)
-        request.addRequestHeader("User-Agent", WebView(context).settings.userAgentString)
+        request.addRequestHeader("User-Agent", WebSettings.getDefaultUserAgent(context))
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         manager.enqueue(request)
         "Descarga iniciada. Puedes seguir el progreso en las notificaciones."
